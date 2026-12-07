@@ -28,22 +28,29 @@ It works with any thermostat that appears as a `climate` entity, and any weather
 
 ## Install
 
-### With the Marketplace (Home Assistant 2026.11 and later)
+### With the Marketplace (Home Assistant 2026.11 and Later)
 
-1. Open **Settings, Marketplace**, and choose **Add from link**. This needs a connected GitHub account.
-2. Enter `HarleyGaniere/cozy-control`, install **Cozy Control**, and follow the setup prompts.
+1. Open **Settings, Marketplace** and search for **Cozy Control**.
+2. Install it and follow the setup prompts.
 
-### With HACS (older Home Assistant versions)
+### With HACS (Older Home Assistant Versions)
 
-1. In HACS, open the menu, choose **Custom repositories**, and add `https://github.com/HarleyGaniere/cozy-control` as type **Integration**.
-2. Install **Cozy Control** and restart Home Assistant.
+1. Open HACS and search for **Cozy Control**.
+2. Download it and restart Home Assistant.
 
-### Manually (also for container installs)
+### If It Doesn't Show Up in a Search
+
+Add it by its address instead:
+
+• **Marketplace:** choose **Add from link** (needs a connected GitHub account) and enter `HarleyGaniere/cozy-control`.
+• **HACS:** open the menu, choose **Custom repositories**, and add `https://github.com/HarleyGaniere/cozy-control` as type **Integration**.
+
+### Manually (Also for Container Installs)
 
 1. Copy the folder `custom_components/cozy_control` into the `custom_components` folder inside your Home Assistant configuration folder. For a container install this is the folder you mount at `/config`.
 2. Restart Home Assistant (for a container: restart the container).
 
-### Add it
+### Add It
 
 1. Go to **Settings, Devices & services, Add integration** and search for **Cozy Control**.
 2. Choose your outdoor temperature source (a weather entity or a temperature sensor), your thermostat, and how often to update.
@@ -55,7 +62,7 @@ Tip: turn the **Enabled** switch off first. The integration still works out what
 
 Open **Configure** on the integration. Choose a section, edit it, then choose **Save and close**.
 
-### Temperature table
+### Temperature Table
 
 One line per pair, as `outdoor: indoor`, in the unit shown in the menu:
 
@@ -68,7 +75,7 @@ One line per pair, as `outdoor: indoor`, in the unit shown in the menu:
 
 Between rows the target slides smoothly (25 outside gives 18.5 here). Colder or hotter than the table uses the first or last row. Turn off *Slide smoothly between table rows* if you want steps instead.
 
-### Source, interval and units
+### Source, Interval and Units
 
 * **Outdoor temperature source.** A weather entity or a temperature sensor.
 * **How often to check and update.** In minutes. The integration reads whatever the weather entity currently shows, so it cannot be fresher than your weather provider. If your provider only updates hourly, checking every 15 minutes simply repeats the same value. A local sensor updates as often as the sensor does.
@@ -76,11 +83,11 @@ Between rows the target slides smoothly (25 outside gives 18.5 here). Colder or 
 * **Ignore changes smaller than.** The thermostat is only changed when the new target differs by at least this much.
 * **Width of the heat/cool range.** For thermostats with a heat/cool range mode (like Nest), the thermostat heats below the target minus half this width and cools above the target plus half.
 
-### Turn off in mild weather
+### Turn Off in Mild Weather
 
 Switch it on and give a From and To outdoor temperature. While the outdoor temperature is within them (inclusive), the thermostat is turned off. Switching it off keeps your From and To values, so you can switch it back on later.
 
-### Disable heating or cooling on dates
+### Disable Heating or Cooling on Dates
 
 One range per line, as `MM-DD to MM-DD`:
 
@@ -90,7 +97,7 @@ One range per line, as `MM-DD to MM-DD`:
 
 Use it when the AC breaker is off until a certain date, or you never want heat in summer. A range may cross New Year, for example `11-01 to 02-28`.
 
-## I'm cold, I'm warm
+## I'm Cold, I'm Warm
 
 The table is a guess until you have lived with it. Instead of editing numbers, press **I'm cold** or **I'm warm** when it feels wrong:
 
@@ -121,7 +128,7 @@ actions:
       message: "{{ result['switch.hallway_windows_open'].message }}"
 ```
 
-## Windows and the morning briefing
+## Windows and the Morning Briefing
 
 Open **Configure, Windows and morning briefing** to set:
 
@@ -165,11 +172,11 @@ For each thermostat the integration creates one device with:
 * `button.<name>_i_m_cold` and `button.<name>_i_m_warm`: warmer or cooler now, remembered in the table.
 * `button.<name>_undo_comfort_change`: undo the last of those.
 
-## How the thermostat is controlled
+## How the Thermostat Is Controlled
 
 When both heating and cooling are allowed and the thermostat supports a heat/cool range (`heat_cool`), the integration uses that range around the target. Otherwise it chooses heat when it is colder outside than the target and cool when it is warmer. If only one of them is allowed, that one is used. If neither is allowed, or the outdoor temperature is in the off range, the thermostat is turned off. Targets are limited to the thermostat's own minimum and maximum and rounded to its step.
 
-## Not included yet
+## Not Included Yet
 
 * Ready-made Alexa and Google Home setup. The pieces above work with any voice assistant, but the wiring (routines, a Matter bridge, spoken replies) is not written up yet.
 * Noticing a manual change on the thermostat and backing off. For now, use the pause switch.
