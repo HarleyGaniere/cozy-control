@@ -35,6 +35,7 @@ from custom_components.cozy_control.const import (
     CONF_FEEDBACK_LIMIT,
     CONF_HEAT_DATES_ENABLED,
     CONF_HEAT_DISABLED,
+    CONF_HEAT_DRIFT,
     CONF_HEAT_ENABLED,
     CONF_INDOOR_ENABLED,
     CONF_INDOOR_MAX_OFFSET,
@@ -2421,3 +2422,173 @@ async def test_learned_shift_survives_a_reload(hass: HomeAssistant, calls, freez
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     assert shift(hass) == learned
+
+
+# ---------------------------------------------------------------------------
+# Heat drift: heat to the target, then wait until the house has cooled
+# ---------------------------------------------------------------------------
+
+
+def drift_climate(hass, reading, target, action="idle", mode="heat", **attrs):
+    attrs.setdefault("hvac_modes", HEAT_ONLY)
+    set_climate(
+        hass, mode, current_temperature=reading, temperature=target, hvac_action=action, **attrs
+    )
+
+
+async def _settle(hass, freezer):
+    """Let a refresh requested by a state change (debounced) run."""
+    await hass.async_block_till_done()
+    freezer.tick(15)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def _drift_setup(hass, freezer, options=None, at="2026-12-31 12:00:00", **climate):
+    await hass.config.async_set_time_zone("UTC")
+    freezer.move_to(at)
+    set_weather(hass, 10)
+    drift_climate(hass, **{"reading": 20.0, "target": 20.0, **climate})
+    entry = make_entry(
+        hass, {CONF_SETPOINTS: [[0.0, 20.0]], CONF_HEAT_DRIFT: 3.0, **(options or {})}
+    )
+    await setup(hass, entry)
+    return entry
+
+
+def sent(calls):
+    return [c.data["temperature"] for c in calls["temp"]]
+
+
+async def test_heat_drift_full_cycle(hass: HomeAssistant, calls, freezer) -> None:
+    await _drift_setup(hass, freezer)
+    assert sent(calls) == [17.0]  # at the target: wait
+    sensor = hass.states.get("sensor.hallway_target_temperature")
+    assert float(sensor.state) == 20.0
+    assert sensor.attributes["heat_restarts_at_c"] == 17.0
+    assert sensor.attributes["waiting_to_heat"] is True
+
+    for reading in (19.0, 18.0, 17.2):  # the thermostat alone would have heated at 19.5
+        drift_climate(hass, reading, 17.0)
+        await _settle(hass, freezer)
+    assert sent(calls) == [17.0]
+
+    drift_climate(hass, 17.0, 17.0)  # down far enough, and no waiting for the interval
+    await _settle(hass, freezer)
+    assert sent(calls) == [17.0, 20.0]
+
+    for reading in (17.0, 18.5, 20.2):  # all the way up, until the thermostat stops
+        drift_climate(hass, reading, 20.0, "heating")
+        await _settle(hass, freezer)
+    assert sent(calls) == [17.0, 20.0]
+    drift_climate(hass, 20.3, 20.0)
+    await _settle(hass, freezer)
+    assert sent(calls) == [17.0, 20.0, 17.0]
+
+
+async def test_heat_drift_off_by_default(hass: HomeAssistant, calls, freezer) -> None:
+    await _drift_setup(hass, freezer, {CONF_HEAT_DRIFT: 0.0})
+    assert sent(calls) == []
+    sensor = hass.states.get("sensor.hallway_target_temperature")
+    assert sensor.attributes["waiting_to_heat"] is False
+
+
+async def test_heat_drift_not_at_bedtime_and_heats_when_it_ends(
+    hass: HomeAssistant, calls, freezer
+) -> None:
+    await _drift_setup(
+        hass,
+        freezer,
+        {
+            CONF_BED_ENABLED: True,
+            CONF_BED_START: "21:00",
+            CONF_BED_END: "05:30",
+            CONF_BED_SETPOINTS: [[0.0, 17.0]],
+        },
+        at="2026-12-31 05:29:00",
+        reading=17.2,
+        target=17.0,
+    )
+    assert sent(calls) == []  # 17 as written, not 14
+    freezer.move_to("2026-12-31 05:30:01")
+    async_fire_time_changed(hass)
+    await _settle(hass, freezer)
+    assert sent(calls) == [20.0]  # 17.2 is above 17, but the morning warm-up still runs
+
+
+async def test_heat_drift_cycle_survives_a_restart(hass: HomeAssistant, calls, freezer) -> None:
+    entry = await _drift_setup(hass, freezer, reading=18.0, target=20.0, action="heating")
+    assert sent(calls) == []  # a cycle already running is finished
+    await hass.config_entries.async_unload(entry.entry_id)
+    drift_climate(hass, 18.0, 20.0, "idle")
+    await setup(hass, entry)
+    assert sent(calls) == []  # still on its way to 20
+
+
+async def test_feel_cold_ends_the_heat_drift_wait(hass: HomeAssistant, calls, freezer) -> None:
+    await _drift_setup(hass, freezer, reading=18.5, target=17.0)
+    assert sent(calls) == []
+    await call(hass, "feel", {"feeling": "cold"}, response=True)
+    await hass.async_block_till_done()
+    assert sent(calls) == [20.5]
+
+
+async def test_heat_drift_smaller_than_min_change_is_still_sent(
+    hass: HomeAssistant, calls, freezer
+) -> None:
+    await _drift_setup(hass, freezer, {CONF_HEAT_DRIFT: 1.0, "min_change": 2.0})
+    assert sent(calls) == [19.0]
+    drift_climate(hass, 19.0, 19.0)
+    await _settle(hass, freezer)
+    assert sent(calls) == [19.0, 20.0]
+
+
+async def test_heat_drift_leaves_a_thermostat_switched_off_by_hand(
+    hass: HomeAssistant, calls, freezer
+) -> None:
+    await _drift_setup(hass, freezer, target=17.0)
+    drift_climate(hass, 16.5, None, "off", mode="off")
+    await _settle(hass, freezer)
+    assert calls["mode"] == [] and calls["temp"] == []
+
+
+async def test_heat_drift_keeps_the_cooling_side_of_a_range(
+    hass: HomeAssistant, calls, freezer
+) -> None:
+    await _drift_setup(
+        hass,
+        freezer,
+        mode="heat_cool",
+        target=None,
+        hvac_modes=["off", "heat", "cool", "heat_cool"],
+        target_temp_low=19.0,
+        target_temp_high=21.0,
+    )
+    assert calls["temp"][-1].data["target_temp_low"] == 16.0
+    assert calls["temp"][-1].data["target_temp_high"] == 21.0
+
+
+async def test_heat_drift_in_fahrenheit(hass: HomeAssistant, calls, freezer) -> None:
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    await _drift_setup(
+        hass, freezer, {CONF_HEAT_DRIFT: 5 * 5 / 9},
+        reading=68, target=68, min_temp=48, max_temp=90, target_temp_step=1,
+    )
+    assert sent(calls) == [63.0]
+    drift_climate(hass, 63, 63, min_temp=48, max_temp=90, target_temp_step=1)
+    await _settle(hass, freezer)
+    assert sent(calls) == [63.0, 68.0]
+
+
+async def test_options_heat_drift_saved_in_fahrenheit(hass: HomeAssistant, calls) -> None:
+    set_weather(hass, 10)
+    set_climate(hass, "off")
+    entry = make_entry(hass, {CONF_UNIT: "fahrenheit"})
+    await setup(hass, entry)
+    result = await _open_section(hass, entry, "general")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OUTDOOR_SOURCES: [WEATHER], CONF_UNIT: "fahrenheit", CONF_HEAT_DRIFT: 5.4}
+    )
+    await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save"})
+    await hass.async_block_till_done()
+    assert entry.options[CONF_HEAT_DRIFT] == pytest.approx(3.0)

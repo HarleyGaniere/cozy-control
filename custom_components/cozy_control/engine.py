@@ -553,6 +553,58 @@ def decide(
 
 
 # --------------------------------------------------------------------------
+# Heat drift: let the house cool further than the thermostat would
+# --------------------------------------------------------------------------
+
+DRIFT_REACHED = 0.25  # an idle thermostat this close to the target has finished heating
+
+
+def heat_target(decision: Decision) -> float | None:
+    """The temperature the decision heats to, or ``None`` when it does not heat."""
+    if decision.mode == HEAT:
+        return decision.setpoint
+    return decision.low if decision.mode == HEAT_COOL else None
+
+
+def drift_floor(
+    target: float, drift: float, min_temp: float | None = None, step: float = 0.5
+) -> float:
+    """Where heating comes back on: ``drift`` below the target, within the thermostat's range."""
+    floor = target - drift
+    if min_temp is not None:
+        floor = max(floor, min_temp)
+    return min(target, round_to_step(floor, step))
+
+
+def drift_coasting(
+    reading: float, target: float, floor: float, heating: bool | None, coasting: bool | None
+) -> bool:
+    """Whether the heat should wait (``True``) or the house be heated to the target.
+
+    Heating runs until ``target`` is reached, then waits until the house is
+    down to ``floor``. ``heating`` is whether the thermostat is heating right
+    now (``None`` if it doesn't say), and ``coasting`` the previous answer
+    (``None`` at the very start: a heating cycle already running is finished).
+    """
+    if reading <= floor + 0.01:
+        return False
+    if coasting is None:
+        coasting = not heating
+    if coasting:
+        return True
+    if heating is None:
+        return reading >= target - 0.01
+    return not heating and reading >= target - min(DRIFT_REACHED, (target - floor) / 2)
+
+
+def lower_heat_target(decision: Decision, floor: float) -> Decision:
+    """The same decision, heating only to ``floor``. The cooling side is untouched."""
+    if decision.mode == HEAT:
+        return replace(decision, setpoint=floor)
+    return replace(decision, low=floor)
+
+
+# --------------------------------------------------------------------------
 # Windows: advice for the day and when to resume
 # --------------------------------------------------------------------------
 

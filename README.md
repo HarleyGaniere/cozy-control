@@ -13,6 +13,7 @@ It works with any thermostat that appears as a `climate` entity, and any weather
 * **Any unit.** The menus follow your Home Assistant unit system, or you can pick Celsius or Fahrenheit. Values are stored in Celsius and converted, so switching units never changes your real temperatures.
 * **Any source.** Choose a weather entity (Met.no, NWS, and others) or any temperature sensor as the outdoor reading.
 * **Your own schedule.** Choose how often the weather is read and the thermostat is updated, from every minute to once a day. Small changes below a threshold you choose are ignored, so the thermostat is not nudged constantly.
+* **Fewer heating cycles.** Let the house cool further than your thermostat normally would before the heat comes back on: warm up to 20, then stay off until it is down to 17. See [Let the House Cool Before Heating Again](#let-the-house-cool-before-heating-again).
 * **Off in mild weather.** Turn the thermostat off while the outdoor temperature is inside a range (for example 19 to 21), and back on when it leaves it.
 * **Bedtime temperatures.** A second table that applies every day between a start and end time (for example 20:00 to 05:00, crossing midnight). For example, 17 inside at 20 outside and 18 at 0 outside. Times can be typed as `20:00` or `8:00 PM`, and the menus can show either style (Configure, Source, interval and units, Time format). The thermostat is re-checked exactly when bedtime starts and ends.
 * **Away mode.** Track phones with the Home Assistant app (device trackers or people) and switch to a second "away" temperature table while nobody is home. The house counts as home if any watched phone is inside the radius you set around your Home Assistant home location, and as away only when all of them have been outside it for a delay (default 10 minutes), so a quick trip or a bad GPS fix does not trigger it. Readings less accurate than a limit you set are ignored, and if no phone has a usable reading the house counts as home. Coming home takes effect immediately. Every watched phone gets its own switch (for example "Track Alice") so you can turn its location on or off at any time and use as few or as many sources as you like. A presence sensor shows home, away or unknown. Away wins over the bedtime table; the mild-weather off range still applies.
@@ -82,6 +83,16 @@ Between rows the target slides smoothly (25 outside gives 18.5 here). Colder or 
 * **Unit.** Follow Home Assistant, Celsius, or Fahrenheit.
 * **Ignore changes smaller than.** The thermostat is only changed when the new target differs by at least this much.
 * **Width of the heat/cool range.** For thermostats with a heat/cool range mode (like Nest), the thermostat heats below the target minus half this width and cools above the target plus half.
+
+### Let the House Cool Before Heating Again
+
+Most thermostats restart the heat about half a degree below the target, which can mean a short burst every hour. Set **Let the house cool this far below the target before heating again** (Configure, Source, interval and units) to widen that. With a target of 20 and a distance of 3, the house is heated to 20 and the heat then stays off until it is down to 17. 0, the default, leaves it to the thermostat.
+
+* While the heat waits, the thermostat itself is set to the lower number (17 here), so that is what its screen and app show. The **Target temperature** sensor keeps showing the real target, with `heat_restarts_at_c` and `waiting_to_heat` attributes.
+* It goes by the thermostat's own reading, and reacts as soon as that changes instead of at the next scheduled check.
+* It applies to the main temperature table. The bedtime and away tables are low already, so they are followed as written. When bedtime or Away mode ends, the house is heated to the target straight away.
+* **I'm cold** (on the main table) ends the wait and heats to the new target.
+* With a heat/cool range, the distance counts from the bottom of the range. Cooling is not affected.
 
 ### Turn Off in Mild Weather
 

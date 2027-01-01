@@ -20,6 +20,7 @@ CONF_INTERVAL = "update_interval"  # minutes
 CONF_UNIT = "unit"
 CONF_MIN_CHANGE = "min_change"
 CONF_RANGE_WIDTH = "range_width"
+CONF_HEAT_DRIFT = "heat_drift"  # how far the house may cool before the heat restarts; 0 = off
 CONF_INTERPOLATE = "interpolate"
 CONF_SETPOINTS = "setpoints"
 CONF_OFF_ENABLED = "off_enabled"
@@ -78,6 +79,7 @@ UNIT_FAHRENHEIT = "fahrenheit"
 DEFAULT_INTERVAL = 60
 DEFAULT_MIN_CHANGE = 0.5
 DEFAULT_RANGE_WIDTH = 2.0
+DEFAULT_HEAT_DRIFT = 0.0  # Celsius: 0 leaves it to the thermostat
 DEFAULT_SETPOINTS = [[-20.0, 23.0], [0.0, 22.0], [20.0, 20.0], [30.0, 17.0]]
 DEFAULT_BED_SETPOINTS = [[-20.0, 19.0], [0.0, 18.0], [20.0, 17.0], [30.0, 17.0]]
 DEFAULT_AWAY_SETPOINTS = [[-20.0, 20.0], [0.0, 19.0], [20.0, 21.0], [30.0, 21.0]]
@@ -131,6 +133,7 @@ def default_options() -> dict[str, Any]:
         CONF_TIME_FORMAT: TIME_24H,
         CONF_MIN_CHANGE: DEFAULT_MIN_CHANGE,
         CONF_RANGE_WIDTH: DEFAULT_RANGE_WIDTH,
+        CONF_HEAT_DRIFT: DEFAULT_HEAT_DRIFT,
         CONF_INTERPOLATE: True,
         CONF_SETPOINTS: [list(p) for p in DEFAULT_SETPOINTS],
         CONF_WIN_LOW: engine.WindowSettings.low,

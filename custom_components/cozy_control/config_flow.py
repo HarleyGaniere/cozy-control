@@ -48,6 +48,7 @@ from .const import (
     CONF_FEEDBACK_LIMIT,
     CONF_HEAT_DATES_ENABLED,
     CONF_HEAT_DISABLED,
+    CONF_HEAT_DRIFT,
     CONF_HEAT_ENABLED,
     CONF_HOT_AT,
     CONF_INDOOR_ENABLED,
@@ -88,6 +89,7 @@ from .const import (
     DEFAULT_CONTACT_DELAY,
     DEFAULT_FEEDBACK_BURST,
     DEFAULT_FEEDBACK_LIMIT,
+    DEFAULT_HEAT_DRIFT,
     DEFAULT_INDOOR_MAX_OFFSET,
     DEFAULT_INDOOR_WINDOW,
     DEFAULT_INTERVAL,
@@ -250,6 +252,9 @@ class CozyControlOptionsFlow(OptionsFlow):
             o[CONF_RANGE_WIDTH] = engine.delta_to_celsius(
                 float(user_input[CONF_RANGE_WIDTH]), old_unit
             )
+            o[CONF_HEAT_DRIFT] = engine.delta_to_celsius(
+                float(user_input[CONF_HEAT_DRIFT]), old_unit
+            )
             o[CONF_FEEDBACK_BURST] = int(user_input[CONF_FEEDBACK_BURST])
             o[CONF_FEEDBACK_LIMIT] = engine.delta_to_celsius(
                 float(user_input[CONF_FEEDBACK_LIMIT]), old_unit
@@ -297,6 +302,15 @@ class CozyControlOptionsFlow(OptionsFlow):
                     default=round(
                         engine.delta_from_celsius(
                             o.get(CONF_RANGE_WIDTH, DEFAULT_RANGE_WIDTH), unit
+                        ),
+                        2,
+                    ),
+                ): _delta_selector(unit),
+                vol.Required(
+                    CONF_HEAT_DRIFT,
+                    default=round(
+                        engine.delta_from_celsius(
+                            o.get(CONF_HEAT_DRIFT, DEFAULT_HEAT_DRIFT), unit
                         ),
                         2,
                     ),

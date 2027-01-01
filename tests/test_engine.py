@@ -655,3 +655,27 @@ def test_nudge_works_on_a_step_table():
 def test_nudge_needs_a_table():
     with pytest.raises(ValueError):
         e.nudge_setpoints([], 0.0, 0.5)
+
+
+# ---- heat drift -----------------------------------------------------------
+
+
+def test_drift_floor_stays_within_the_thermostat_range():
+    assert e.drift_floor(20.0, 3.0) == 17.0
+    assert e.drift_floor(20.0, 3.0, min_temp=18.0) == 18.0
+    assert e.drift_floor(9.0, 3.0, min_temp=9.0) == 9.0  # nothing to lower
+
+
+def test_drift_heats_to_the_target_then_waits_for_the_floor():
+    def coasting(reading, heating, before):
+        return e.drift_coasting(reading, 20.0, 17.0, heating, before)
+
+    assert coasting(18.0, False, None) is True
+    assert coasting(18.0, True, None) is False  # finish a cycle that is running
+    assert coasting(17.1, False, True) is True
+    assert coasting(17.0, False, True) is False
+    assert coasting(19.0, False, False) is False  # not there yet
+    assert coasting(20.2, True, False) is False  # let the thermostat finish
+    assert coasting(19.8, False, False) is True
+    assert coasting(19.8, None, False) is False  # doesn't say: wait for the target itself
+    assert coasting(20.0, None, False) is True

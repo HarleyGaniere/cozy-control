@@ -29,6 +29,7 @@ from .const import (
     CONF_CONTACT_DELAY,
     CONF_FEEDBACK_BURST,
     CONF_FEEDBACK_LIMIT,
+    CONF_HEAT_DRIFT,
     CONF_INDOOR_MAX_OFFSET,
     CONF_INTERPOLATE,
     CONF_INTERVAL,
@@ -50,6 +51,7 @@ from .const import (
     DEFAULT_FEEDBACK_BURST,
     DEFAULT_FEEDBACK_LIMIT,
     DEFAULT_FEEDBACK_STEP,
+    DEFAULT_HEAT_DRIFT,
     DEFAULT_INDOOR_MAX_OFFSET,
     DEFAULT_INTERVAL,
     DEFAULT_MIN_CHANGE,
@@ -122,6 +124,7 @@ class Openings:
 
 # hvac_action values that mean the system is heating or cooling right now.
 RUNNING_ACTIONS = ("heating", "cooling", "preheating", "defrosting")
+HEATING_ACTIONS = ("heating", "preheating")
 # How slowly the indoor shift follows the gap between the thermostat and the
 # other sensors while idle (about two thirds of the way in this much idle time).
 # The first reading after the system stops counts as only a few minutes, since
@@ -188,6 +191,12 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
         # profile ("day" or a time window), kept while it heats or cools.
         self.indoor_learned: dict[str, float] = {}
         self._indoor_learned_at: dict[str, datetime] = {}
+        # Heat drift: True while the heat waits for the house to cool, False while
+        # it is being heated to the target, None before the first evaluation.
+        self.heat_coasting: bool | None = None
+        self.heat_restarts_at: float | None = None  # Celsius, None while drift is not in use
+        self._drift_target: float | None = None
+        self._coasting_sent: bool | None = None  # what the thermostat was last set for
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
 
     # -- pause switch and window state survive restarts -------------------------
@@ -210,6 +219,8 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
             self.indoor_learned = {
                 str(k): float(v) for k, v in learned.items() if isinstance(v, (int, float))
             }
+        coasting = stored.get("heat_coasting")
+        self.heat_coasting = coasting if isinstance(coasting, bool) else None
         self._schedule_resume()
 
     def _state_to_save(self) -> dict[str, Any]:
@@ -223,6 +234,7 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
             "feedback_undo": self.feedback_undo,
             "feedback_day": self.feedback_day,
             "indoor_learned": self.indoor_learned,
+            "heat_coasting": self.heat_coasting,
         }
 
     async def _async_save(self) -> None:
@@ -349,6 +361,8 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
             "message": message,
             "last": now.isoformat(),
         }
+        if warmer and key == CONF_SETPOINTS:
+            self.heat_coasting = False  # someone is cold: don't wait for the house to cool further
         await self._async_save()
         _LOGGER.info("%s", message)
         # Saving the options reloads the entry, which applies the new target.
@@ -404,6 +418,12 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
 
     def start_listening(self) -> None:
         """React the moment a watched phone, person, window or door changes."""
+        if self._heat_drift > 0:
+            self.config_entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, [self.config_entry.data[CONF_CLIMATE]], self._drift_event
+                )
+            )
         sources = [*self.sources, *self.contacts]
         profiles = indoor_profiles(self.config_entry.options)
         if profiles:
@@ -509,6 +529,70 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
                 offset = max(-limit, min(limit, learned or 0.0))
         self.indoor_reading = IndoorReading(average, own, offset, used, window)
         return offset
+
+    @property
+    def _heat_drift(self) -> float:
+        return float(self.config_entry.options.get(CONF_HEAT_DRIFT, DEFAULT_HEAT_DRIFT))
+
+    def _next_coasting(self, thermostat: State) -> bool | None:
+        """Whether the heat should wait now, or None without an indoor reading."""
+        reading = self._read_temperature(thermostat.entity_id)
+        if reading is None or self._drift_target is None or self.heat_restarts_at is None:
+            return None
+        action = thermostat.attributes.get("hvac_action")
+        return engine.drift_coasting(
+            reading,
+            self._drift_target,
+            self.heat_restarts_at,
+            None if action is None else action in HEATING_ACTIONS,
+            self.heat_coasting,
+        )
+
+    async def _drift_event(self, _event) -> None:
+        """Evaluate as soon as the heat should start or stop waiting, and only then.
+
+        A thermostat someone switched off by hand is left to the next scheduled
+        check, as it is without heat drift.
+        """
+        thermostat = self._thermostat()
+        if thermostat is None or thermostat.state == engine.OFF:
+            return
+        coasting = self._next_coasting(thermostat)
+        if coasting is not None and coasting != self.heat_coasting:
+            await self.async_request_refresh()
+
+    async def _update_drift(
+        self, decision: engine.Decision, thermostat: State, min_temp: float | None, step: float
+    ) -> engine.Decision:
+        """What to send to the thermostat: a lower heating target while the heat waits.
+
+        Only the main table drifts. The bedtime and away tables are low already,
+        and when one of them ends the house is heated to the target first.
+        """
+        self._drift_target = self.heat_restarts_at = None
+        before = self.heat_coasting
+        target = engine.heat_target(decision)
+        safety = decision.reason in (engine.R_SAFETY_HOT, engine.R_SAFETY_COLD)
+        if self._heat_drift <= 0:
+            self.heat_coasting = None
+        elif target is None or safety:
+            pass  # not heating from a table: carry on where it was afterwards
+        elif decision.bedtime or decision.away:
+            self.heat_coasting = False
+        else:
+            floor = engine.drift_floor(target, self._heat_drift, min_temp, step)
+            if floor < target:
+                self._drift_target, self.heat_restarts_at = target, floor
+                coasting = self._next_coasting(thermostat)
+                if coasting is None:  # no indoor reading: nothing to wait for
+                    self._drift_target = self.heat_restarts_at = None
+                else:
+                    self.heat_coasting = coasting
+                    if coasting:
+                        decision = engine.lower_heat_target(decision, floor)
+        if self.heat_coasting != before:
+            await self._async_save()  # rare, and a reload right after must not lose it
+        return decision
 
     def _update_safety(self, thermostat: State | None) -> str | None:
         """Check the indoor temperatures against the safety limits."""
@@ -1013,11 +1097,12 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
                 decision, indoor_offset, attr_c("min_temp"), attr_c("max_temp"), step_c
             )
 
+        to_send = await self._update_drift(decision, thermostat, attr_c("min_temp"), step_c)
         is_safety = decision.reason in (engine.R_SAFETY_HOT, engine.R_SAFETY_COLD)
         if not self.enabled and not is_safety:  # safety limits ignore the pause switch
             return ComfortData(STATUS_PAUSED, outdoor, decision, False, now)
         try:
-            applied = await self._apply(decision, thermostat)
+            applied = await self._apply(to_send, thermostat)
         except HomeAssistantError as err:
             _LOGGER.warning("Could not update %s: %s", thermostat.entity_id, err)
             return ComfortData(STATUS_APPLY_FAILED, outdoor, decision, False, now)
@@ -1040,6 +1125,9 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
         unit = self.hass.config.units.temperature_unit
         entity = thermostat.entity_id
         tolerance = float(self.config_entry.options.get(CONF_MIN_CHANGE, DEFAULT_MIN_CHANGE))
+        # Starting or ending a wait is never too small a change to send.
+        if self.heat_restarts_at is not None and self.heat_coasting != self._coasting_sent:
+            tolerance = min(tolerance, 0.05)
         current_mode = thermostat.state
         attrs = thermostat.attributes
         changed = False
@@ -1092,4 +1180,5 @@ class ComfortCoordinator(DataUpdateCoordinator[ComfortData]):
                 blocking=True,
             )
             changed = True
+        self._coasting_sent = self.heat_coasting
         return changed

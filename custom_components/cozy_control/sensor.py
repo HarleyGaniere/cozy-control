@@ -80,6 +80,11 @@ class TargetTemperatureSensor(_TemperatureSensor):
             "mode": decision.mode,
             "target_low_c": decision.low,
             "target_high_c": decision.high,
+            "heat_restarts_at_c": self.coordinator.heat_restarts_at,
+            "waiting_to_heat": (
+                self.coordinator.heat_restarts_at is not None
+                and self.coordinator.heat_coasting is True
+            ),
         }
 
 
